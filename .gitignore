@@ -1,0 +1,26 @@
+# Locally downloaded benchmark data (redistribution terms must be checked first)
+/TestBed/
+/SMT2020/
+/Backend_Model/
+
+# Third-party fallback simulator; use its upstream repository instead
+/PySCFabSim-release-master/
+
+# Python and experiment artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+outputs/
+results/
+*.log
+
+# Local editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
