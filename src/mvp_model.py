@@ -342,7 +342,8 @@ class LinearMILP:
 def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
               capacity_availability: float = 1.0,
               flow_factor_utilization: float | None = None,
-              time_limit: float = 120.0) -> dict:
+              time_limit: float = 120.0,
+              include_wip: bool = False) -> dict:
     started = time.perf_counter()
     testbed_root, scenario = testbed_root.resolve(), scenario.resolve()
     if flow_factor_utilization is None:
@@ -382,6 +383,19 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
 
     distance_rows = read_table(bm / "DistanceMatrix.txt")
     transit = {(r["From facility"], r["To Facility"]): number(r["Transportation time in days"], field="transportation time", path=bm / "DistanceMatrix.txt") for r in distance_rows}
+
+    wip = None
+    if include_wip:
+        from wip_loader import load_initial_wip
+
+        wip = load_initial_wip(
+            bm=bm,
+            scenario=scenario,
+            horizon=horizon,
+            flow_factor_utilization=flow_factor_utilization,
+            transit=transit,
+            batch_max_1000_chips=batch_max,
+        )
 
     wfs_data = {}
     for family in FAMILIES:
@@ -456,25 +470,36 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
                 )
 
     # Weekly finite-resource capacity in the two wafer fabs.
+    wip_fe_overflow_minutes = 0.0
     for week in range(horizon):
         for fe in FES:
             for resource, capacity in wfs_capacity.items():
+                wip_used = wip.fe_capacity_used.get((week, fe, resource), 0.0) if wip else 0.0
+                if wip_used > capacity:
+                    wip_fe_overflow_minutes += wip_used - capacity
+                available = max(0.0, capacity - wip_used)
                 coeff = {}
                 for family in FAMILIES:
                     for bank in BANKS:
                         idx = wfs_vars[(week, fe, family, bank)]
                         coeff[idx] = wfs_data[(family, fe, bank)][0].get(resource, 0.0)
-                model.constraint(coeff, upper=capacity)
+                model.constraint(coeff, upper=available)
 
     # Weekly A/T tool capacity at BE1 and BE2.
+    wip_be_overflow_minutes = 0.0
     for week in range(horizon):
         for bank, products in (("DB1", ("p_1", "p_2", "p_3")), ("DB2", ("p_1", "p_2", "p_4"))):
+            facility = "BE1" if bank == "DB1" else "BE2"
             for resource, capacity in at_capacity.items():
+                wip_used = wip.be_capacity_used.get((week, facility, resource), 0.0) if wip else 0.0
+                if wip_used > capacity:
+                    wip_be_overflow_minutes += wip_used - capacity
+                available = max(0.0, capacity - wip_used)
                 coeff = {}
                 for product in products:
                     idx = batch_vars[(week, bank, product)] if resource == "BurnIn" else at_vars[(week, bank, product)]
                     coeff[idx] = at_data[(bank, product)][0].get(resource, 0.0)
-                model.constraint(coeff, upper=capacity)
+                model.constraint(coeff, upper=available)
 
     # Cumulative die-bank material balance: wafer starts become usable after
     # their rounded-up fabrication and transportation lead time.
@@ -490,6 +515,10 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
                     seed_product = "p_3" if bank == "DB1" else "p_4"
                     initial = db_inventory[(family, bank)]
                     consumer_products = (seed_product,)
+                wip_db_cum = (
+                    sum(wip.db_arrivals.get((w, family, bank), 0.0) for w in range(week + 1))
+                    if wip else 0.0
+                )
                 for start_week in range(horizon):
                     for fe in FES:
                         idx = wfs_vars[(start_week, fe, family, bank)]
@@ -500,7 +529,7 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
                         idx = at_vars.get((start_week, bank, product))
                         if idx is not None and start_week <= week:
                             coeff[idx] = coeff.get(idx, 0.0) - AT_LOT_UNITS
-                model.constraint(coeff, lower=-initial)
+                model.constraint(coeff, lower=-(initial + wip_db_cum))
 
     # Each A/T release is allocated once across DCs; physical delivery occurs
     # after its route's lead time. Full lots must be allocated, conserving units.
@@ -531,11 +560,9 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
                     back_vars[(week - 1, product, dc)] if week else None, arrivals,
                 )
                 opening = dc_inventory.get((product, dc), 0.0) if week == 0 else 0.0
-                model.constraint(
-                    coeff,
-                    lower=opening - demand[(week, product, dc)],
-                    upper=opening - demand[(week, product, dc)],
-                )
+                wip_dc = wip.dc_arrivals.get((week, product, dc), 0.0) if wip else 0.0
+                rhs = opening + wip_dc - demand[(week, product, dc)]
+                model.constraint(coeff, lower=rhs, upper=rhs)
 
     result = model.solve(time_limit)
     if result.x is None:
@@ -561,7 +588,7 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
         arrivals_total = 0.0
         for product in PRODUCTS:
             for dc in DCS:
-                delivered = 0.0
+                delivered = wip.dc_arrivals.get((week, product, dc), 0.0) if wip else 0.0
                 for bank in BANKS:
                     key = (bank, product, dc)
                     if key in delivery_leads:
@@ -584,18 +611,26 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
         })
         for fe in FES:
             for resource, capacity in wfs_capacity.items():
-                load = sum(solution[idx] * wfs_data[(family, fe, bank)][0].get(resource, 0)
-                           for (t, f, family, bank), idx in wfs_vars.items() if t == week and f == fe)
+                wip_load = wip.fe_capacity_used.get((week, fe, resource), 0.0) if wip else 0.0
+                load = wip_load + sum(
+                    solution[idx] * wfs_data[(family, fe, bank)][0].get(resource, 0)
+                    for (t, f, family, bank), idx in wfs_vars.items() if t == week and f == fe
+                )
                 capacity_rows.append({"week": week, "facility": fe, "resource": resource,
+                                      "wip_reserved_minutes": float(wip_load),
                                       "reserved_minutes": float(load), "capacity_minutes": capacity,
                                       "reserved_fraction": float(load / capacity)})
         for bank in BANKS:
             facility = "BE1" if bank == "DB1" else "BE2"
             for resource, capacity in at_capacity.items():
                 source_vars = batch_vars if resource == "BurnIn" else at_vars
-                load = sum(solution[idx] * at_data[(bank, p)][0].get(resource, 0)
-                           for (t, b, p), idx in source_vars.items() if t == week and b == bank)
+                wip_load = wip.be_capacity_used.get((week, facility, resource), 0.0) if wip else 0.0
+                load = wip_load + sum(
+                    solution[idx] * at_data[(bank, p)][0].get(resource, 0)
+                    for (t, b, p), idx in source_vars.items() if t == week and b == bank
+                )
                 capacity_rows.append({"week": week, "facility": facility, "resource": resource,
+                                      "wip_reserved_minutes": float(wip_load),
                                       "reserved_minutes": float(load), "capacity_minutes": capacity,
                                       "reserved_fraction": float(load / capacity)})
     for (family, fe, bank), (workload, lead) in wfs_data.items():
@@ -636,11 +671,22 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
                *(family_route_file(bm, f) for f in FAMILIES),
                *(bm / f"Route_AT_{p}.txt" for p in PRODUCTS), scenario / "Inventory.txt",
                *(scenario / f"{prefix}{suffix}.txt" for prefix in ("order", "forecast") for suffix in ("", "_1", "_2", "_3"))]
+    if wip is not None:
+        sources.append(scenario / "WIPlots_BM.txt")
     source_hashes = {str(path): hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in sources}
     (output_dir / "input_manifest.json").write_text(json.dumps(source_hashes, indent=2), encoding="utf-8")
+    initial_wip_summary = (
+        {
+            **wip.summary,
+            "wip_fe_capacity_overflow_minutes": float(wip_fe_overflow_minutes),
+            "wip_be_capacity_overflow_minutes": float(wip_be_overflow_minutes),
+        }
+        if wip is not None
+        else "excluded; existing wafer and A/T WIP is not loaded"
+    )
     summary = {
-        "model_version": "0.2-batch-and-inventory-correction",
+        "model_version": "0.3-wip-warm-start" if include_wip else "0.2-batch-and-inventory-correction",
         "scipy_version": scipy.__version__,
         "numpy_version": np.__version__,
         "scenario": str(scenario),
@@ -656,7 +702,7 @@ def solve_mvp(testbed_root: Path, scenario: Path, output_dir: Path,
         "backlog_area_1000_chip_weeks": sum(r["backlog_1000_chips"] for r in weekly_rows),
         "initial_dc_net_inventory_1000_chips": sum(dc_inventory.values()),
         "initial_shared_die_DB2_1000_chips": db_inventory[("p_3_4", "DB2")],
-        "initial_wip": "excluded; existing wafer and A/T WIP is not loaded",
+        "initial_wip": initial_wip_summary,
         "demand_evaluation": "in-sample first-epoch plan; not realized OTD or a rolling simulation",
         "capacity_accounting": "entire route workload reserved in the release week",
         "batch_accounting": "integer same-product BurnIn batches pooled within each release week",
@@ -687,10 +733,12 @@ def main() -> int:
     parser.add_argument("--flow-factor-utilization", type=float, default=None,
                         help="delay flow-factor utilization; inferred from 70/90_BN_util unless overridden")
     parser.add_argument("--time-limit", type=float, default=120.0)
+    parser.add_argument("--include-wip", action="store_true",
+                        help="load WIPlots_BM.txt as exogenous pipeline arrivals and pre-committed capacity")
     args = parser.parse_args()
     summary = solve_mvp(args.testbed_root, args.scenario, args.output_dir,
                         args.capacity_availability, args.flow_factor_utilization,
-                        args.time_limit)
+                        args.time_limit, include_wip=args.include_wip)
     print(json.dumps(summary, indent=2))
     return 0
 

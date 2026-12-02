@@ -1,0 +1,71 @@
+# Base Benchmark Scenario Configuration (RQ1 Core)
+# Every parameter is tagged with its provenance:
+#   - benchmark: directly present in Ewen et al. TestBed files
+#   - derived: computed from benchmark fields via documented formula
+#   - researcher_defined: modeling or scalar planning weight absent from benchmark
+
+metadata:
+  name: "RQ1 Benchmark-Grounded Rolling-Horizon Core"
+  dataset: "Ewen et al. Semiconductor Supply-Chain TestBed (Demand_18)"
+  sim_start: "2015-06-08T09:00:00"
+
+network:
+  horizon_weeks:
+    value: 18
+    source: benchmark
+    unit: "weeks"
+  wafer_lot_size:
+    value: 48
+    source: benchmark
+    unit: "wafers/lot"
+  wafer_to_chips:
+    value: 1000
+    source: benchmark
+    unit: "chips/wafer"
+  at_lot_size:
+    value: 16000
+    source: benchmark
+    unit: "chips/lot"
+  burnin_batch_min_chips:
+    value: 4000
+    source: benchmark
+    unit: "chips/batch"
+  burnin_batch_max_chips:
+    value: 36000
+    source: benchmark
+    unit: "chips/batch"
+  capacity_availability_fraction:
+    value: 1.0
+    source: researcher_defined
+    unit: "fraction of 168h calendar week"
+    rationale: "Upper bound omitting shifts, scheduled PM, and stochastic breakdowns."
+
+planning_weights:
+  # Scalar planning weights (not monetary costs)
+  backlog_penalty:
+    value: 1.0
+    source: researcher_defined
+    unit: "per 1,000-chip week"
+  dc_inventory_holding:
+    value: 0.01
+    source: researcher_defined
+    unit: "per 1,000-chip week"
+  lot_release_tiebreaker:
+    value: 0.001
+    source: researcher_defined
+    unit: "per lot"
+  burnin_batch_tiebreaker:
+    value: 0.0001
+    source: researcher_defined
+    unit: "per physical batch"
+  ship_allocation_tiebreaker:
+    value: 0.0001
+    source: researcher_defined
+    unit: "per 1,000 chips"
+
+proxy_health_thresholds:
+  # Transparent, interpretable Proxy MHI / PHI thresholds (researcher-defined)
+  mhi_green_max_util: 0.80
+  mhi_yellow_max_util: 0.92
+  phi_green_min_otd: 0.92
+  phi_yellow_min_otd: 0.80

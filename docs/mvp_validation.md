@@ -72,6 +72,33 @@ python src/mvp_model.py --scenario TestBed/TestBed/Demand/Demand_18/90_BN_util/C
 Source hashes and solver metadata are stored with each local run. The raw
 datasets and detailed derived run outputs remain excluded from git.
 
+## Warm-start WIP validation (Phase 1)
+
+`src/wip_loader.py` loads `WIPlots_BM.txt` under the published restart semantics
+(`Demand_WIP_Simulation_Results.pdf`, Section 3.1, simulation start `2015-06-08 09:00:00`):
+- In-house `FE1/FE2` and `BE1/BE2` lots re-enter `CUR STEP`, reserving remaining
+  finite-capacity tool minutes in their estimated weekly buckets and arriving after
+  remaining route plus transit time.
+- Outsourced `SIFO1/2` and `SUBCON1/2` lots continue from `REMAINING PROC SEC` plus
+  transit time without inventing new outsourced capacity.
+- `Transportation` lots use `STEP START` relative to `2015-06-08 09:00:00` (supporting
+  both US `M/D/YY` and German `DD.MM.YYYY` date formats found across `Demand_18`).
+- `DUE DATE` is never used to infer completion times.
+- Verified across all 24 `Demand_18` `WIPlots_BM.txt` files; the known FM-to-BM export
+  quirk leaving the final FM step unmapped (`211` for `p_1`/`p_3` -> BM step `28`;
+  `245` for `p_2` -> BM step `39`) is explicitly remapped and counted in `summary.json`.
+
+| First-epoch plan (in-house new starts only) | 70% Cold | 70% Warm (`--include-wip`) | 90% Cold | 90% Warm (`--include-wip`) |
+|---|---:|---:|---:|---:|
+| Ending backlog (1,000 chips) | 48,930 | 24,557 | 87,993 | 49,095 |
+| Ending backlog / planned demand | 23.51% | 11.80% | 34.96% | 19.51% |
+| Backlog area (1,000-chip weeks) | 502,425 | 180,967 | 913,090 | 400,658 |
+| WIP FE / BE capacity overflow (min) | — | 0 / 0 | — | 0 / 0 |
+| Max conservation residual | 0 | 3.6e-12 | 0 | 0 |
+
+Remaining ending backlog under warm-start reflects the in-house-only new-start scope
+(in the benchmark's WIP snapshot, `SIFO1/2` and `SUBCON1/2` carry >65% of pipeline lots).
+
 ## What remains before policy evaluation
 
 1. Reconstruct initial WIP with its real lot quantity, current processing
