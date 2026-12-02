@@ -24,7 +24,7 @@ The local `BM/` directory contains the bottleneck-model inputs. The network incl
 | `Duration_SiliconFoundry.txt`, `Duration_Subcontractor.txt` | Outsourced processing lead times | Provide duration per lot, but not explicit capacity limits. External capacity caps therefore need scenario assumptions. |
 | `Breakdowns_*.txt` | Equipment downtime distributions | Relevant to a simulation extension; not necessary for the first deterministic weekly MILP. |
 | `SetupMatrix_AT.txt`, `SecondaryResources_AT.txt` | Back-end setup and secondary-resource requirements | Can be omitted from an aggregate MVP only if the simplification is stated. |
-| `Demand/Demand_18/.../forecast*.txt` | Supply reservations / forecast information | The benchmark documentation identifies `forecast` as supply reservations. Each four-line block corresponds to products `p_1`�V`p_4`; each row contains an 18-week horizon. DC-specific files use a `_i` suffix. |
+| `Demand/Demand_18/.../forecast*.txt` | Supply reservations / forecast information | The benchmark documentation identifies `forecast` as supply reservations. Each four-line block corresponds to products `p_1`–`p_4`; each row contains an 18-week horizon. DC-specific files use a `_i` suffix. |
 | `Demand/Demand_18/.../order*.txt` | Firm orders | Same rolling-block and product ordering structure as the forecast files. |
 | `Demand/Demand_18/.../finalDemand*.txt` | Realized final demand | Rows are weeks and columns are the four products. The documented quantity unit is 1,000 chips. `_i` files are distribution-center-specific; the unsuffixed file is total demand. |
 | `Inventory.txt` | Initial inventory/backlog | Die-bank inventory is in wafers; distribution-center inventory is in 1,000 chips. Negative values represent backlog. |
@@ -46,11 +46,30 @@ The demand files provide structured test cases, not a ready-made stochastic scen
 
 ## Researcher-defined parameters
 
+### Confirmed corrections for the deterministic MVP
+
+- `Demand_WIP_Simulation_Results.pdf`, PDF page 8 / printed page 7,
+  explicitly stores p3/p4 common dies under p3 at both DB1 and DB2. At DB2,
+  the initial 8,464 wafers of p3 in the default case supply p4 packaging;
+  p4's zero DB row does not imply zero p4-compatible dies.
+- `ToolGroups_AT.txt` gives BurnIn a minimum 4,000 and maximum 36,000 chips
+  per physical batch, grouped by product and processing step. The 3,000 in
+  `Split into Lots with # Chips` is a split-lot size in the route, not a
+  physical tool batch capacity. Weekly pooling of same-product lots is an
+  explicit model approximation; the benchmark does not establish that every
+  such pool can be synchronized into a detailed schedule.
+- One DB wafer yields 1,000 chips, so one wafer equals one internal
+  1,000-chip quantity unit. A 48-wafer start contributes 48 such units;
+  a 16,000-chip A/T lot consumes 16. The script checks these source fields.
+- The scenario's 70/90% bottleneck label selects a delay flow factor. It
+  does not specify available calendar hours. Availability is a separate input.
+
+### Parameters still requiring explicit scenarios
+
 The following are not directly specified by the benchmark and must be kept in a separate configuration file with source, rationale, units, and tested range:
 
 - Qualification batch size, qualification duration, delay distribution, and release rule.
 - Test-equipment procurement trigger, delivery lead time, added capacity, and cost.
 - Capacity limits for outsourced foundries and subcontractors.
 - Any shortage, reservation, inventory, or procurement costs not available in the benchmark inputs.
-
 

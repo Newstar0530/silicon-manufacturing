@@ -8,11 +8,11 @@ Qualification constraints and test-equipment ramp-up are planned as a separate s
 
 ## Research questions
 
-### RQ1 �X Benchmark-grounded core
+### RQ1 — Benchmark-grounded core
 
 How does rolling-horizon capacity allocation using evolving supply reservations and firm orders affect demand fulfillment, on-time delivery, bottleneck utilization, WIP, and backlog across the TestBed supply chain?
 
-### RQ2 �X Synthetic extension
+### RQ2 — Synthetic extension
 
 Under what qualification delays and test-equipment delivery lead times does early capacity/tool triggering improve service performance enough to justify its assumed cost?
 
@@ -51,10 +51,9 @@ All results are simulated benchmark results. They must not be described as measu
 
 ## Development sequence
 
-1. Complete the data audit and validate units, routes, resource coefficients, and p3/p4 material balance.
-2. Build the deterministic weekly MILP and verify it on a small hand-checkable instance.
-3. Implement and tune the rolling-rule baseline.
-4. Compare both policies on benchmark demand cases.
+1. **Source review complete for two corrections:** common p3/p4 stock is stored in the p3 row at both die banks; 3,000-chip split lots are not BurnIn tool batches. Published tool batch bounds now drive integer batch counts. Weekly pooling and lead times remain aggregate approximations.
+2. **Prototype implemented and checked:** deterministic 18-week MILP using the first rolling forecast epoch, in-house FE/BE capacity, die-bank inventory, and DC demand. Five hand-calculated regressions and two benchmark runs pass numerical checks; see `mvp_validation.md`. These are planning outputs, not policy findings or measured OTD.
+3. **Next:** map initial WIP quantities, current operations, destinations, and remaining work into documented pipeline arrivals and capacity reservations. Compare process lead-time assumptions with the source simulator before evaluating a warm-start plan. Do not copy benchmark simulation results into model inputs.
+4. Implement and tune a rolling-rule baseline, then compare policies on identical benchmark demand cases.
 5. Add qualification and equipment-lead-time scenarios with explicit sensitivity ranges.
 6. Add stochastic optimization only if the value of the stochastic solution can be evaluated with a credible, documented scenario design.
-
